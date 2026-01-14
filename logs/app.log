@@ -1,0 +1,5 @@
+[2025-01-10 10:25:30] INFO Application started
+[2025-01-10 10:25:31] ERROR Database connection failed
+[2025-01-10 10:25:32] DEBUG Retrying connection
+[2025-01-10 10:25:33] WARNING Low memory
+[2026-01-15 00:10:00] INFO Avish final test

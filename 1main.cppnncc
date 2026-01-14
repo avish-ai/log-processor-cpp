@@ -1,0 +1,91 @@
+#include <iostream>
+#include <fstream>
+#include <thread>
+#include <queue>
+#include <mutex>
+#include <condition_variable>
+#include <map>
+#include <csignal>
+#include <chrono>
+
+bool exitFlag = false;
+
+std::queue<std::string> logQueue;
+std::mutex mtx;
+std::condition_variable cv;
+
+void signalHandler(int) {
+    std::cout << "\nStopping program...\n";
+    exitFlag = true;
+    cv.notify_all();
+}
+
+void logReader() {
+    std::ifstream file("logs/app.log");
+    if (!file.is_open()) {
+        std::cerr << "Cannot open app.log\n";
+        exitFlag = true;
+        return;
+    }
+
+    std::string line;
+    while (!exitFlag) {
+        while (std::getline(file, line)) {
+            std::lock_guard<std::mutex> lock(mtx);
+            logQueue.push(line);
+            cv.notify_one();
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+}
+
+void logProcessor() {
+    std::map<std::string, int> count;
+    std::ofstream errorFile("logs/error.log", std::ios::app);
+
+    auto lastPrint = std::chrono::steady_clock::now();
+
+    while (!exitFlag) {
+        std::unique_lock<std::mutex> lock(mtx);
+        cv.wait(lock, [] { return !logQueue.empty() || exitFlag; });
+
+        while (!logQueue.empty()) {
+            std::string log = logQueue.front();
+            logQueue.pop();
+            lock.unlock();
+
+            if (log.find("INFO") != std::string::npos) count["INFO"]++;
+            else if (log.find("WARNING") != std::string::npos) count["WARNING"]++;
+            else if (log.find("ERROR") != std::string::npos) {
+                count["ERROR"]++;
+                errorFile << log << std::endl;
+            }
+            else if (log.find("DEBUG") != std::string::npos) count["DEBUG"]++;
+            else std::cerr << "Invalid log: " << log << std::endl;
+
+            lock.lock();
+        }
+
+        auto now = std::chrono::steady_clock::now();
+        if (std::chrono::duration_cast<std::chrono::seconds>(now - lastPrint).count() >= 10) {
+            std::cout << "\n--- LOG SUMMARY ---\n";
+            for (auto &p : count)
+                std::cout << p.first << ": " << p.second << "\n";
+            std::cout << "------------------\n";
+            lastPrint = now;
+        }
+    }
+}
+
+int main() {
+    signal(SIGINT, signalHandler);
+
+    std::thread t1(logReader);
+    std::thread t2(logProcessor);
+
+    t1.join();
+    t2.join();
+
+    std::cout << "Exited cleanly.\n";
+    return 0;
+}
